@@ -1009,4 +1009,8 @@ async function main() {
   process.on('SIGTERM', shutdown);
 }
 
-main().catch(console.error);
+main().catch((error) => {
+  // 起動に失敗したまま残るとスケジューラーが動かない。終了してDockerの再起動に任せる
+  console.error('[xangi] Startup failed:', error);
+  process.exit(1);
+});
