@@ -14,6 +14,8 @@ x-common: &common
     - ${WORKSPACE_PATH:-..}:/workspace
     # X運用CLI・state・X認証情報（VPSでは /opt/nikechan-x。未設定の環境では空ディレクトリになり、X連携は無効）
     - ${NIKECHAN_X_PATH:-../tmp/nikechan-x-unmounted}:/opt/nikechan-x
+    # 鍵（VPSでは /workspace/.env などがここへのリンク。未設定の環境では空ディレクトリ）
+    - ${HOST_KEYS_DIR:-../tmp/host-keys-unmounted}:/run/host-keys/xangi:ro
     # ローカル専用スキル（l-*）を空ボリュームで隠す
     - /workspace/.claude/skills/l-crypto-check
     - /workspace/.claude/skills/l-license-checker
