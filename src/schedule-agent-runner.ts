@@ -37,7 +37,7 @@ export function createDiscordScheduleAgentRunner({
 
     let channel = parentChannel;
     let threadId: string | undefined;
-    if (options?.thread && 'threads' in parentChannel) {
+    if (options?.thread && !options.silent && 'threads' in parentChannel) {
       const threadName = options.scheduleLabel || 'スケジュール実行';
       const now = new Date();
       const timestamp = `${now.getMonth() + 1}/${now.getDate()} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
@@ -187,7 +187,7 @@ export function createDiscordScheduleAgentRunner({
         !cleanedDisplay ||
         cleanedDisplay.includes('[SILENT]') ||
         (cleanedDisplay.length < 80 && /(?:quiet\s*hours|NO_SPEAK)/i.test(cleanedDisplay));
-      if (isSilent && filePaths.length === 0) {
+      if (options?.silent || (isSilent && filePaths.length === 0)) {
         return result;
       }
 
@@ -209,6 +209,7 @@ export function createDiscordScheduleAgentRunner({
 
       return result;
     } catch (error) {
+      if (options?.silent) throw error;
       const ch = channel as { send: (content: string) => Promise<unknown> };
       if (error instanceof Error && error.message === 'Request cancelled by user') {
         await ch.send('🛑 タスクを停止しました');

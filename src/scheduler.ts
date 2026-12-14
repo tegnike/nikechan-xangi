@@ -135,7 +135,7 @@ export interface Schedule {
   commandCwd?: string;
   /** commandのタイムアウト（ミリ秒） */
   commandTimeoutMs?: number;
-  /** command成功時の結果メッセージを送るか（既定true） */
+  /** 成功時の結果をチャンネルへ送るか（既定true）。falseのジョブの失敗はnotifyErrorだけで知らせる */
   notifyOnSuccess?: boolean;
   /** 送信先チャンネルID */
   channelId: string;
@@ -166,7 +166,14 @@ export interface AgentRunFn {
   (
     prompt: string,
     channelId: string,
-    options?: { isolated?: boolean; thread?: boolean; scheduleId?: string; scheduleLabel?: string }
+    options?: {
+      isolated?: boolean;
+      thread?: boolean;
+      scheduleId?: string;
+      scheduleLabel?: string;
+      /** trueなら返事・スレッド・エラー表示をチャンネルへ出さない */
+      silent?: boolean;
+    }
   ): Promise<string>;
 }
 // ─── Scheduler ───────────────────────────────────────────────────────
@@ -595,6 +602,7 @@ export class Scheduler {
           thread: schedule.thread,
           scheduleId: schedule.id,
           scheduleLabel: schedule.label,
+          silent: schedule.notifyOnSuccess === false,
         });
       try {
         this.log(`[scheduler] Running agent for: ${schedule.id}`);
