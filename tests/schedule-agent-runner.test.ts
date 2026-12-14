@@ -5,13 +5,12 @@ import { tmpdir } from 'os';
 import type { Client } from 'discord.js';
 import type { AgentRunner } from '../src/agent-runner.js';
 import type { Config } from '../src/config.js';
-import { initErrorNotify } from '../src/error-notify.js';
 import { createDiscordScheduleAgentRunner } from '../src/schedule-agent-runner.js';
 import { Scheduler, type Schedule } from '../src/scheduler.js';
 import { initSessions } from '../src/sessions.js';
+import { startFakeNiuse } from './fake-niuse.js';
 
 const JOB_CHANNEL = 'cron';
-const ERROR_CHANNEL = 'errors';
 const REPLY = '全ウィンドウ処理済みです。';
 
 interface Post {
@@ -47,24 +46,24 @@ function createFakeDiscord() {
   return { client, posts, threads };
 }
 
-describe('スケジュールのエージェント型ジョブがDiscordへ送るもの', () => {
+describe('スケジュールのエージェント型ジョブがDiscordとNiuseへ送るもの', () => {
   let tmpDir: string;
   let scheduler: Scheduler;
   let discord: ReturnType<typeof createFakeDiscord>;
+  let niuse: Awaited<ReturnType<typeof startFakeNiuse>>;
   let agentRuns: number;
   let agentResult: () => Promise<{ result: string; sessionId: string }>;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     tmpDir = mkdtempSync(join(tmpdir(), 'schedule-agent-runner-test-'));
+    niuse = await startFakeNiuse();
     vi.stubEnv('NIKECHAN_CORE_ENABLED', 'false');
     vi.stubEnv('DATA_DIR', tmpDir);
-    vi.stubEnv('ERROR_NOTIFY_CHANNEL_ID', ERROR_CHANNEL);
+    vi.stubEnv('NIUSE_NOTIFY_URL', niuse.url);
+    vi.stubEnv('NIUSE_NOTIFY_TOKEN', 'test-notify-token-0123456789abcdef');
     initSessions(tmpDir);
 
     discord = createFakeDiscord();
-    initErrorNotify(async (channelId, content) => {
-      discord.posts.push({ channelId, content });
-    });
 
     agentRuns = 0;
     agentResult = async () => ({ result: REPLY, sessionId: 'session-1' });
@@ -97,14 +96,15 @@ describe('スケジュールのエージェント型ジョブがDiscordへ送る
     );
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     scheduler.stopAll();
     vi.unstubAllEnvs();
+    await niuse.close();
     rmSync(tmpDir, { recursive: true, force: true });
   });
 
   /** ジョブを1回動かし、スケジューラーのジョブログに残った1件を返す */
-  async function runJobOnce(fields: Partial<Schedule>): Promise<{ status: string }> {
+  async function runJobOnce(fields: Partial<Schedule>): Promise<{ id: string; status: string }> {
     scheduler.add({
       type: 'startup',
       message: '/conversation-summary（スケジュール実行）',
@@ -153,10 +153,11 @@ describe('スケジュールのエージェント型ジョブがDiscordへ送る
       expect(log.status).toBe('completed');
       expect(discord.threads).toEqual([]);
       expect(discord.posts).toEqual([]);
+      expect(niuse.requests).toEqual([]);
     }
   );
 
-  it('notifyOnSuccess: false でも、失敗はエラー用チャンネルへ知らせる', async () => {
+  it('notifyOnSuccess: false でも、失敗は Niuse へ知らせ、Discord へは何も送らない', async () => {
     agentResult = async () => {
       throw new Error('boom');
     };
@@ -165,14 +166,16 @@ describe('スケジュールのエージェント型ジョブがDiscordへ送る
 
     expect(log.status).toBe('error');
     expect(discord.threads).toEqual([]);
-    expect(discord.posts).toHaveLength(1);
-    expect(discord.posts[0].channelId).toBe(ERROR_CHANNEL);
-    expect(discord.posts[0].content).toContain('スケジューラーエラー');
-    expect(discord.posts[0].content).toContain('boom');
-    expect(discord.posts[0].content).toContain('会話要約');
+    expect(discord.posts).toEqual([]);
+    await vi.waitFor(() => expect(niuse.requests).toHaveLength(1));
+    const notice = niuse.requests[0].body;
+    expect(notice).toMatchObject({ topic: 'xangi', severity: 'warn', key: `schedule:${log.id}` });
+    expect(notice.title).toBe('定期ジョブ「会話要約」が失敗しました');
+    expect(String(notice.body).split('\n')[0]).toBe('boom');
+    expect(notice.body).toContain(log.id);
   });
 
-  it('既定では、失敗をジョブのチャンネルとエラー用チャンネルの両方へ知らせる', async () => {
+  it('既定では、失敗をジョブのチャンネルと Niuse の両方へ知らせる', async () => {
     agentResult = async () => {
       throw new Error('boom');
     };
@@ -180,8 +183,9 @@ describe('スケジュールのエージェント型ジョブがDiscordへ送る
     const log = await runJobOnce({});
 
     expect(log.status).toBe('error');
-    expect(discord.posts.map((p) => p.channelId)).toEqual([JOB_CHANNEL, ERROR_CHANNEL]);
+    expect(discord.posts.map((p) => p.channelId)).toEqual([JOB_CHANNEL]);
     expect(discord.posts[0].content).toContain('boom');
-    expect(discord.posts[1].content).toContain('boom');
+    await vi.waitFor(() => expect(niuse.requests).toHaveLength(1));
+    expect(niuse.requests[0].body.body).toContain('boom');
   });
 });
