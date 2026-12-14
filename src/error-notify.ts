@@ -1,63 +1,78 @@
 /**
- * Discordチャンネルへのエラー通知ユーティリティ
+ * 失敗を Niuse の通知の入口（POST /notify）へ warn のカードとして知らせる。
  *
- * 環境変数 ERROR_NOTIFY_CHANNEL_ID にチャンネルIDを設定すると、
- * エラー発生時にそのチャンネルへ通知を送信する。未設定の場合は通知しない。
+ * 鍵は NIUSE_NOTIFY_TOKEN、送り先は NIUSE_NOTIFY_URL（既定 https://tegnike.com/muse/notify）。
+ * 同じ key の知らせは、マスターがカードを開くまで Niuse が1枚にまとめ、夜はプッシュの音を消す。
+ * 間引きや夜の扱いはこちらでは持たない。鍵が無いときと送れなかったときは、ログに
+ * [error-notify] を残すだけで、例外は投げない。
  */
 
-export interface SendFn {
-  (channelId: string, message: string): Promise<void>;
+export interface ErrorNotice {
+  /** 続いている1つの出来事を表す ASCII（例 schedule:sch_conv_summary） */
+  key: string;
+  /** 何が起きたかを一言で */
+  title: string;
+  /** 最初の行がプッシュの本文になる */
+  body: string;
 }
 
-let sender: SendFn | null = null;
-let channelId: string | null = null;
-const DISCORD_MESSAGE_LIMIT = 1900;
-const ERROR_MESSAGE_LIMIT = 700;
-const DETAIL_VALUE_LIMIT = 300;
+const DEFAULT_URL = 'https://tegnike.com/muse/notify';
+const TITLE_LIMIT = 120;
+const BODY_LIMIT = 4000;
+const TIMEOUT_MS = 20_000;
+
+function notifyUrl(): string {
+  return process.env.NIUSE_NOTIFY_URL || DEFAULT_URL;
+}
+
+function fit(value: string, maxLength: number): string {
+  return value.length > maxLength ? `${value.slice(0, maxLength - 1)}…` : value;
+}
 
 /**
- * 初期化。アプリ起動時に1回呼ぶ。
+ * 起動時に1回、知らせが送れる状態かをログに出す。
  */
-export function initErrorNotify(sendFn: SendFn): void {
-  const envId = process.env.ERROR_NOTIFY_CHANNEL_ID;
-  if (!envId) {
-    console.log('[error-notify] ERROR_NOTIFY_CHANNEL_ID not set, notifications disabled');
+export function initErrorNotify(): void {
+  if (process.env.NIUSE_NOTIFY_TOKEN) {
+    console.log(`[error-notify] Enabled → ${notifyUrl()}`);
+  } else {
+    console.log('[error-notify] NIUSE_NOTIFY_TOKEN not set, notifications disabled');
+  }
+}
+
+/**
+ * 失敗を1件知らせる。例外は投げない（呼び出し側は待たなくてよい）。
+ */
+export async function notifyError(notice: ErrorNotice): Promise<void> {
+  const token = process.env.NIUSE_NOTIFY_TOKEN;
+  if (!token) {
+    console.error(`[error-notify] NIUSE_NOTIFY_TOKEN not set, dropped: ${notice.key}`);
     return;
   }
-  sender = sendFn;
-  channelId = envId;
-  console.log(`[error-notify] Enabled → #${channelId}`);
-}
-
-/**
- * エラーを通知する。初期化されていないか、送信に失敗しても例外は投げない。
- */
-export function notifyError(
-  source: string,
-  errorMsg: string,
-  details?: Record<string, string | number | undefined>
-): void {
-  if (!sender || !channelId) return;
-
-  const truncate = (value: string, maxLength: number): string =>
-    value.length > maxLength ? `${value.slice(0, maxLength - 1)}…` : value;
-
-  const lines = [
-    `⚠️ **${source}**`,
-    `**エラー:** ${truncate(errorMsg || '(不明)', ERROR_MESSAGE_LIMIT)}`,
-  ];
-
-  if (details) {
-    for (const [key, value] of Object.entries(details)) {
-      if (value !== undefined) {
-        lines.push(`**${key}:** ${truncate(String(value), DETAIL_VALUE_LIMIT)}`);
-      }
+  const payload = {
+    topic: 'xangi',
+    severity: 'warn',
+    key: notice.key,
+    title: fit(notice.title.split(/\s+/).filter(Boolean).join(' '), TITLE_LIMIT),
+    body: fit(notice.body.trim(), BODY_LIMIT),
+  };
+  try {
+    const res = await fetch(notifyUrl(), {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      const detail = (await res.text().catch(() => '')).slice(0, 300);
+      console.error(`[error-notify] Niuse returned HTTP ${res.status} for ${notice.key}: ${detail}`);
     }
+  } catch (err) {
+    console.error(
+      `[error-notify] Failed to reach ${notifyUrl()} for ${notice.key}:`,
+      err instanceof Error ? err.message : err
+    );
   }
-
-  sender(channelId, truncate(lines.join('\n'), DISCORD_MESSAGE_LIMIT)).catch((err) =>
-    console.error('[error-notify] Failed to send notification:', err)
-  );
 }
 
 /**

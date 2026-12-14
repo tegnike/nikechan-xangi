@@ -216,9 +216,10 @@ export class PersistentRunner extends EventEmitter implements AgentRunner {
       } else if (this.crashCount >= PersistentRunner.MAX_CRASHES) {
         // サーキットブレーカーオープン: キューを全部エラーにする
         console.error('[persistent-runner] Circuit breaker OPEN. Rejecting all queued requests.');
-        notifyError('サーキットブレーカー発動', `${this.crashCount}回連続クラッシュ`, {
-          破棄キュー数: this.queue.length,
-          終了コード: code ?? 'null',
+        notifyError({
+          key: 'xangi:circuit-breaker',
+          title: 'xangi のエージェントが続けて落ち、受付を止めました',
+          body: `エージェントのプロセスが${this.crashCount}回続けて落ちました（最後の終了コード ${code ?? 'null'}）。待っていた${this.queue.length}件を捨てました。\n\n最後に落ちてから1分は新しい依頼も断ります。続くなら xangi-max のログを確かめてください。`,
         });
         for (const item of this.queue) {
           item.reject(new Error('Circuit breaker open: too many process crashes'));
@@ -229,8 +230,10 @@ export class PersistentRunner extends EventEmitter implements AgentRunner {
 
     this.process.on('error', (err) => {
       console.error('[persistent-runner] Process error:', err);
-      notifyError('プロセスエラー', err.message, {
-        ソース: 'persistent-runner',
+      notifyError({
+        key: 'xangi:runner-process',
+        title: 'xangi のエージェントのプロセスでエラーが起きました',
+        body: `${err.message}\n\npersistent-runner が起動したプロセスのエラーです。`,
       });
       this.process = null;
       this.processAlive = false;
@@ -381,8 +384,10 @@ export class PersistentRunner extends EventEmitter implements AgentRunner {
         console.warn(
           `[persistent-runner] Request timed out after ${this.timeoutMs}ms. Killing process.`
         );
-        notifyError('リクエストタイムアウト', `${this.timeoutMs}ms超過でプロセスをkill`, {
-          ソース: 'persistent-runner',
+        notifyError({
+          key: 'xangi:runner-timeout',
+          title: 'xangi のエージェントが時間内に返事をしませんでした',
+          body: `${Math.round(this.timeoutMs / 1000)}秒たっても返事が無かったので、プロセスを止めて作り直しました。\n\npersistent-runner のタイムアウトです。`,
         });
         const error = new Error(`Request timed out after ${this.timeoutMs}ms`);
         this.currentItem.callbacks?.onError?.(error);

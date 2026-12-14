@@ -136,6 +136,8 @@ async function main() {
   const scheduler = new Scheduler(dataDir, {
     timezone: config.timezone,
   });
+  // 失敗の知らせは Discord ではなく Niuse へ送るので、Discord の有無に関係なく有効にする
+  initErrorNotify();
 
   // セッション永続化を初期化
   initSessions(dataDir);
@@ -438,7 +440,11 @@ async function main() {
   // Discord APIエラーでプロセスが落ちないようにハンドリング
   client.on('error', (error) => {
     console.error('[xangi] Discord client error:', error.message);
-    notifyError('Discord clientエラー', error.message);
+    notifyError({
+      key: 'xangi:discord-client',
+      title: 'xangi の Discord 接続でエラーが起きました',
+      body: `${error.message}\n\nDiscord クライアントが出したエラーです。続くなら xangi-max のログ（docker compose logs xangi-max）を確かめてください。`,
+    });
   });
 
   // ─── メッセージ処理 ──────────────────────────────────────────────────
@@ -724,8 +730,10 @@ async function main() {
         }
       } catch (err) {
         console.error(`[xangi] Error processing queued message in ${channelId}:`, err);
-        notifyError('メッセージ処理エラー', err instanceof Error ? err.message : String(err), {
-          チャンネル: channelId,
+        notifyError({
+          key: 'xangi:message',
+          title: 'xangi がメッセージを処理できませんでした',
+          body: `${err instanceof Error ? err.message : String(err)}\n\nDiscord のチャンネル ${channelId} で受けたメッセージの処理が失敗しました。`,
         });
       }
     });
@@ -746,7 +754,6 @@ async function main() {
     };
 
     scheduler.registerSender('discord', discordSend);
-    initErrorNotify(discordSend);
 
     // スケジューラにエージェント実行関数を登録
     scheduler.registerAgentRunner(

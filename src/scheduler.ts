@@ -135,7 +135,7 @@ export interface Schedule {
   commandCwd?: string;
   /** commandのタイムアウト（ミリ秒） */
   commandTimeoutMs?: number;
-  /** 成功時の結果をチャンネルへ送るか（既定true）。falseのジョブの失敗はnotifyErrorだけで知らせる */
+  /** 成功時の結果をチャンネルへ送るか（既定true）。falseのジョブの失敗は notifyError（Niuse）だけで知らせる */
   notifyOnSuccess?: boolean;
   /** 送信先チャンネルID */
   channelId: string;
@@ -625,11 +625,7 @@ export class Scheduler {
         const errMsg = error instanceof Error ? error.message : String(error);
         console.error(`[scheduler] Failed to execute ${schedule.id}:`, error);
         this.writeJobLog(schedule.id, 'error', Date.now() - startTime, 0, errMsg);
-        const label = schedule.label || schedule.id;
-        notifyError('スケジューラーエラー', errMsg, {
-          ジョブ: `${label} (\`${schedule.id}\`)`,
-          実行時間: formatDuration(Date.now() - startTime),
-        });
+        this.notifyJobFailure(schedule, errMsg, Date.now() - startTime);
       }
     } finally {
       this.executingJobs.delete(schedule.id);
@@ -657,13 +653,24 @@ export class Scheduler {
       const errMsg = error instanceof Error ? error.message : String(error);
       console.error(`[scheduler] Failed to execute command ${schedule.id}:`, error);
       this.writeJobLog(schedule.id, 'error', Date.now() - startTime, 0, errMsg);
-      const label = schedule.label || schedule.id;
-      notifyError('スケジューラーエラー', errMsg, {
-        ジョブ: `${label} (\`${schedule.id}\`)`,
-        実行時間: formatDuration(Date.now() - startTime),
-      });
+      this.notifyJobFailure(schedule, errMsg, Date.now() - startTime);
     }
   }
+
+  /** 失敗を Niuse へ知らせる。key はジョブごとなので、マスターが開くまで1枚にまとまる */
+  private notifyJobFailure(schedule: Schedule, errMsg: string, durationMs: number): void {
+    const reason = errMsg.trim() || '(理由を取れませんでした)';
+    void notifyError({
+      key: `schedule:${schedule.id}`,
+      title: `定期ジョブ「${schedule.label || schedule.id}」が失敗しました`,
+      body: [
+        reason.length > 3000 ? `${reason.slice(0, 2999)}…` : reason,
+        '',
+        `ジョブ ${schedule.id} は ${formatDuration(durationMs)} 動いて失敗しました。記録は xangi の .xangi/logs/scheduler.jsonl にあります。`,
+      ].join('\n'),
+    });
+  }
+
   private writeJobLog(
     scheduleId: string,
     status: string,
